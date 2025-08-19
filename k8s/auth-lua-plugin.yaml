@@ -18,6 +18,57 @@ data:
     
     function _M.rewrite()
         ngx.log(ngx.ERR, "AUTH-LUA PLUGIN: Starting rewrite phase")  -- Using ERR level to ensure it shows
+        
+        -- Check if this is a logout request
+        if ngx.var.uri == "/logout" then
+            return _M.handle_logout()
+        end
+        
+        -- Regular authentication check
+        return _M.check_auth()
+    end
+    
+    function _M.handle_logout()
+        ngx.log(ngx.INFO, "Handling logout request")
+        
+        local red = redis:new()
+        red:set_timeouts(1000, 1000, 1000)
+        
+        -- Connect to Redis
+        local ok, err = red:connect("redis.auth-system.svc.cluster.local", 6379)
+        if not ok then
+            ngx.log(ngx.ERR, "Failed to connect to Redis during logout: ", err)
+            -- Return logout success even if Redis is down
+            ngx.status = ngx.HTTP_OK
+            ngx.header.content_type = "text/plain"
+            ngx.say("Logged out successfully (Redis unavailable)")
+            ngx.exit(ngx.HTTP_OK)
+            return
+        end
+        
+        -- Extract session_id from cookie
+        local cookie_value = ngx.var.cookie_session_id
+        
+        if cookie_value then
+            -- Add session to revoked list with 10 minute TTL (600 seconds)
+            local res, err = red:setex("revoked:" .. cookie_value, 600, "logout")
+            if not res then
+                ngx.log(ngx.ERR, "Failed to revoke session in Redis: ", err)
+            else
+                ngx.log(ngx.INFO, "Session revoked for 10 minutes: ", cookie_value)
+            end
+        end
+        
+        red:set_keepalive(10000, 100)
+        
+        -- Return logout success response
+        ngx.status = ngx.HTTP_OK
+        ngx.header.content_type = "text/plain"
+        ngx.say("Logged out successfully - session revoked for 10 minutes")
+        ngx.exit(ngx.HTTP_OK)
+    end
+    
+    function _M.check_auth()
         local red = redis:new()
         
         -- Configure Redis connection timeout (1 second)

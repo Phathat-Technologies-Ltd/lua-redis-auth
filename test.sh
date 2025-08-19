@@ -67,7 +67,34 @@ else
 fi
 echo ""
 
-echo "Test 8: List all revoked sessions"
+echo "Test 8: Logout functionality with new session"
+echo "----------------------------------------------"
+echo "Setting up session 'logout_test'..."
+response=$(curl -s -o /dev/null -w "%{http_code}" -H "Cookie: session_id=logout_test" $BASE_URL)
+if [ "$response" = "200" ]; then
+    echo "✓ Session logout_test is valid before logout"
+else
+    echo "✗ Session setup failed: Expected 200, got $response"
+fi
+
+echo "Calling /logout endpoint..."
+response=$(curl -s -o /dev/null -w "%{http_code}" -H "Cookie: session_id=logout_test" $BASE_URL/logout)
+if [ "$response" = "200" ]; then
+    echo "✓ Logout endpoint returned 200"
+else
+    echo "✗ Logout failed: Expected 200, got $response"
+fi
+
+echo "Testing access after logout (should be blocked)..."
+response=$(curl -s -o /dev/null -w "%{http_code}" -H "Cookie: session_id=logout_test" $BASE_URL)
+if [ "$response" = "401" ]; then
+    echo "✓ Session successfully revoked after logout"
+else
+    echo "✗ Session not revoked: Expected 401, got $response"
+fi
+echo ""
+
+echo "Test 9: List all revoked sessions"
 echo "----------------------------------"
 ./scripts/manage-sessions.sh list
 echo ""
