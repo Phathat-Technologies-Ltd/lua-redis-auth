@@ -1,0 +1,26 @@
+# Ingress resource that uses our custom Lua authentication
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: test-app-ingress
+  namespace: auth-system
+  annotations:
+    kubernetes.io/ingress.class: "nginx"
+spec:
+  rules:
+  - host: lua-auth.local  # You can also use just the IP
+    http:
+      paths:
+      - path: /
+        pathType: Prefix
+        backend:
+          service:
+            name: test-app
+            port:
+              number: 80
+  # Default backend for requests without host
+  defaultBackend:
+    service:
+      name: test-app
+      port:
+        number: 80

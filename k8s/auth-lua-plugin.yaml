@@ -1,0 +1,71 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: auth-lua-plugin
+  namespace: ingress-nginx
+data:
+  main.lua: |
+    -- main.lua - Custom authentication plugin for nginx-ingress-controller
+    -- This runs in the access phase for all requests
+    
+    local ngx = ngx
+    local redis = require "resty.redis"
+    
+    local _M = {}
+    
+    -- Add plugin name for debugging
+    _M.name = "auth-lua"
+    
+    function _M.rewrite()
+        ngx.log(ngx.ERR, "AUTH-LUA PLUGIN: Starting rewrite phase")  -- Using ERR level to ensure it shows
+        local red = redis:new()
+        
+        -- Configure Redis connection timeout (1 second)
+        red:set_timeouts(1000, 1000, 1000)
+        
+        -- Connect to Redis service in auth-system namespace
+        local ok, err = red:connect("redis.auth-system.svc.cluster.local", 6379)
+        if not ok then
+            ngx.log(ngx.ERR, "Failed to connect to Redis: ", err)
+            -- Allow request if Redis is down (fail open)
+            return
+        end
+        
+        -- Extract session_id from cookie
+        local cookie_value = ngx.var.cookie_session_id
+        
+        -- If no session cookie exists, allow the request
+        if not cookie_value then
+            ngx.log(ngx.INFO, "No session_id cookie found, allowing access")
+            red:set_keepalive(10000, 100)
+            return
+        end
+        
+        ngx.log(ngx.INFO, "Checking session_id: ", cookie_value)
+        
+        -- Check if session is revoked in Redis
+        local res, err = red:get("revoked:" .. cookie_value)
+        if not res then
+            ngx.log(ngx.ERR, "Failed to get key from Redis: ", err)
+            -- Allow request if Redis query fails (fail open)
+            red:set_keepalive(10000, 100)
+            return
+        end
+        
+        -- If session is revoked, return 401
+        if res ~= ngx.null then
+            ngx.log(ngx.WARN, "Session ID is revoked: ", cookie_value)
+            ngx.status = ngx.HTTP_UNAUTHORIZED
+            ngx.header.content_type = "text/plain"
+            ngx.say("401 Unauthorized: Your session has been revoked")
+            ngx.exit(ngx.HTTP_UNAUTHORIZED)
+            return
+        end
+        
+        ngx.log(ngx.INFO, "Session ID is valid: ", cookie_value)
+        
+        -- Return Redis connection to pool for reuse
+        red:set_keepalive(10000, 100)
+    end
+    
+    return _M
